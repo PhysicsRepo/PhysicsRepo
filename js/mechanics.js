@@ -399,37 +399,181 @@ function drawCollision() {
 }
 
 // ==========================================
-// 4. VERNIER CALIPER ENGINE (LC = 0.01 cm)
+// 4. INTERACTIVE VERNIER CALIPER ENGINE
 // ==========================================
 let vernierCanvas, vernierCtx;
-const vernState = { trueCm: 2.46, zeroError: 0.00, hideAnswer: false };
 
-function updateVernierParams() {
-    vernState.trueCm = parseFloat(document.getElementById('slider-vern-val').value);
-    vernState.zeroError = parseFloat(document.getElementById('slider-vern-ze').value);
-    vernState.hideAnswer = document.getElementById('chk-vern-hide').checked;
+const vernState = {
+    jawCm: 2.46,          // Current physical opening of jaws (cm)
+    msdPerCm: 10,         // 10 or 20 divisions per cm
+    vsdCount: 10,         // 10, 20, or 50 Vernier divisions
+    zeroErrorVsd: 0,      // Integer VSD offset (-8 to +8)
+    zoom: 1.0,            // Canvas zoom level
+    hideReadout: false,
+    // Problem Object State
+    problem: null,        // { type: 'external'|'internal'|'depth', sizeCm: number, x: number, y: number, snapped: boolean }
+    draggingVernier: false,
+    draggingObject: false,
+    dragStartX: 0,
+    dragStartJawCm: 0
+};
 
-    const observedCm = Math.max(0, +(vernState.trueCm + vernState.zeroError).toFixed(2));
-    const totalHundredths = Math.round(observedCm * 100);
-    const msrTenths = Math.floor(totalHundredths / 10);
-    const msrCm = msrTenths / 10;
-    const vsd = totalHundredths % 10;
+function getVernierLC() {
+    const msdCm = 1 / vernState.msdPerCm;
+    return msdCm / vernState.vsdCount;
+}
 
-    document.getElementById('lbl-vern-val').textContent = vernState.hideAnswer ? "HIDDEN" : vernState.trueCm.toFixed(2) + ' cm';
-    document.getElementById('lbl-vern-ze').textContent = (vernState.zeroError > 0 ? '+' : '') + vernState.zeroError.toFixed(2) + ' cm';
+function getZeroErrorCm() {
+    return vernState.zeroErrorVsd * getVernierLC();
+}
 
-    document.getElementById('vern-msr').textContent = vernState.hideAnswer ? "???" : msrCm.toFixed(2) + ' cm';
-    document.getElementById('vern-vsd').textContent = vernState.hideAnswer ? "??" : vsd;
-    document.getElementById('vern-obs').textContent = vernState.hideAnswer ? "???" : observedCm.toFixed(2) + ' cm';
-    document.getElementById('vern-corr').textContent = vernState.hideAnswer ? "???" : vernState.trueCm.toFixed(2) + ' cm';
+function updateVernierFromSlider() {
+    const slider = document.getElementById('slider-vern-val');
+    let targetCm = parseFloat(slider.value);
 
+    // Prevent closing jaws past snapped object dimension
+    if (vernState.problem && vernState.problem.snapped) {
+        if (targetCm < vernState.problem.sizeCm) {
+            targetCm = vernState.problem.sizeCm;
+            slider.value = targetCm.toFixed(3);
+        }
+    }
+
+    vernState.jawCm = targetCm;
+    refreshVernierTelemetry();
     drawVernier();
 }
 
-function randomizeVernier() {
-    const randVal = +(0.45 + Math.random() * 4.8).toFixed(2);
-    document.getElementById('slider-vern-val').value = randVal;
-    updateVernierParams();
+function updateVernierConfig() {
+    vernState.msdPerCm = parseInt(document.getElementById('select-vern-msd').value, 10);
+    vernState.vsdCount = parseInt(document.getElementById('select-vern-vsdcount').value, 10);
+    vernState.zeroErrorVsd = parseInt(document.getElementById('slider-vern-ze').value, 10);
+    vernState.zoom = parseFloat(document.getElementById('slider-vern-zoom').value);
+    vernState.hideReadout = document.getElementById('chk-vern-hide').checked;
+
+    const lc = getVernierLC();
+    const slider = document.getElementById('slider-vern-val');
+    slider.step = lc.toFixed(4);
+
+    // Snap current jawCm to nearest LC step
+    vernState.jawCm = Math.round(vernState.jawCm / lc) * lc;
+    slider.value = vernState.jawCm.toFixed(3);
+
+    document.getElementById('vern-lc-badge').textContent = `LC = ${lc.toFixed(3)} cm`;
+    document.getElementById('lbl-vern-msd').textContent = `${vernState.msdPerCm} (${(1 / vernState.msdPerCm).toFixed(2)} cm)`;
+    document.getElementById('lbl-vern-vsdcount').textContent = `${vernState.vsdCount} divisions`;
+    document.getElementById('lbl-vern-zoom').textContent = `${vernState.zoom.toFixed(1)}x`;
+
+    const zeCm = getZeroErrorCm();
+    document.getElementById('lbl-vern-ze').textContent = `${vernState.zeroErrorVsd > 0 ? '+' : ''}${vernState.zeroErrorVsd} VSD (${zeCm >= 0 ? '+' : ''}${zeCm.toFixed(3)} cm)`;
+
+    refreshVernierTelemetry();
+    drawVernier();
+}
+
+function refreshVernierTelemetry() {
+    const lc = getVernierLC();
+    const msdCm = 1 / vernState.msdPerCm;
+    const zeCm = getZeroErrorCm();
+    const observedCm = Math.max(0, vernState.jawCm + zeCm);
+
+    // Compute MSR and coinciding VSD
+    const totalSteps = Math.round(observedCm / lc);
+    const msdIndex = Math.floor(totalSteps / vernState.vsdCount);
+    const msrCm = msdIndex * msdCm;
+    const vsd = totalSteps % vernState.vsdCount;
+
+    const hide = vernState.hideReadout;
+    document.getElementById('lbl-vern-val').textContent = hide ? "HIDDEN" : `${vernState.jawCm.toFixed(3)} cm`;
+    document.getElementById('vern-msr').textContent = hide ? "???" : `${msrCm.toFixed(3)} cm`;
+    document.getElementById('vern-vsd').textContent = hide ? "??" : `${vsd}`;
+    document.getElementById('vern-ze-disp').textContent = `${zeCm >= 0 ? '+' : ''}${zeCm.toFixed(3)} cm`;
+    document.getElementById('vern-obs').textContent = hide ? "???" : `${observedCm.toFixed(3)} cm`;
+    document.getElementById('vern-corr').textContent = hide ? "???" : `${vernState.jawCm.toFixed(3)} cm`;
+
+    const snapBadge = document.getElementById('vern-snap-badge');
+    if (vernState.problem && vernState.problem.snapped) {
+        const modeMap = { external: 'EXTERNAL JAWS', internal: 'INTERNAL JAWS', depth: 'DEPTH BLADE' };
+        snapBadge.textContent = modeMap[vernState.problem.type];
+        snapBadge.className = "text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30";
+    } else {
+        snapBadge.textContent = vernState.problem ? "DRAG OBJECT TO SNAP" : "FREE JAW";
+        snapBadge.className = "text-[10px] px-2 py-0.5 rounded bg-gray-800 text-gray-400";
+    }
+}
+
+function createVernierProblem() {
+    const lc = getVernierLC();
+    const types = ['external', 'internal', 'depth'];
+    const chosenType = types[Math.floor(Math.random() * types.length)];
+    const minCm = chosenType === 'internal' ? 1.2 : 0.8;
+    const maxCm = 4.6;
+    const rawSize = minCm + Math.random() * (maxCm - minCm);
+    const snappedSize = Math.round(rawSize / lc) * lc;
+
+    // Open jaws wider than the created object so user can snap & close onto it
+    vernState.jawCm = Math.min(6.2, snappedSize + 0.8);
+    document.getElementById('slider-vern-val').value = vernState.jawCm.toFixed(3);
+
+    // Enable Practice Mode automatically when creating a problem
+    vernState.hideReadout = true;
+    document.getElementById('chk-vern-hide').checked = true;
+
+    const w = vernierCanvas?.width || 720;
+    const h = vernierCanvas?.height || 340;
+
+    vernState.problem = {
+        type: chosenType,
+        sizeCm: snappedSize,
+        x: w * 0.72,
+        y: h * 0.76,
+        snapped: false
+    };
+
+    const fb = document.getElementById('vern-check-feedback');
+    fb.textContent = `Created ${chosenType.toUpperCase()} object — drag it near the ${chosenType} jaws/blade to snap!`;
+    fb.className = "text-amber-400";
+    document.getElementById('input-vern-ans').value = '';
+
+    refreshVernierTelemetry();
+    drawVernier();
+}
+
+function clearVernierProblem() {
+    vernState.problem = null;
+    vernState.hideReadout = false;
+    document.getElementById('chk-vern-hide').checked = false;
+    const fb = document.getElementById('vern-check-feedback');
+    fb.textContent = "Measure object & enter corrected value";
+    fb.className = "text-gray-400";
+    refreshVernierTelemetry();
+    drawVernier();
+}
+
+function checkVernierAnswer() {
+    const userVal = parseFloat(document.getElementById('input-vern-ans').value);
+    const fb = document.getElementById('vern-check-feedback');
+    if (isNaN(userVal)) {
+        fb.textContent = "Enter a valid numerical reading first.";
+        fb.className = "text-rose-400";
+        return;
+    }
+
+    const target = (vernState.problem && vernState.problem.snapped)
+        ? vernState.problem.sizeCm
+        : vernState.jawCm;
+
+    const tol = getVernierLC() * 0.6;
+    if (Math.abs(userVal - target) <= tol) {
+        fb.textContent = `Correct! Exact value = ${target.toFixed(3)} cm`;
+        fb.className = "text-emerald-400 font-bold";
+        vernState.hideReadout = false;
+        document.getElementById('chk-vern-hide').checked = false;
+        refreshVernierTelemetry();
+    } else {
+        fb.textContent = `Not quite (you entered ${userVal.toFixed(3)} cm). Check MSR, VSD & Zero Error!`;
+        fb.className = "text-rose-400";
+    }
 }
 
 function drawVernier() {
@@ -437,48 +581,66 @@ function drawVernier() {
     const w = vernierCanvas.width, h = vernierCanvas.height;
     vernierCtx.clearRect(0, 0, w, h);
 
-    const observedCm = Math.max(0, +(vernState.trueCm + vernState.zeroError).toFixed(2));
-    const totalHundredths = Math.round(observedCm * 100);
-    const vsdCoincide = totalHundredths % 10;
+    const lc = getVernierLC();
+    const msdCm = 1 / vernState.msdPerCm;
+    const zeCm = getZeroErrorCm();
+    const observedCm = Math.max(0, vernState.jawCm + zeCm);
+    const totalSteps = Math.round(observedCm / lc);
+    const vsdCoincide = totalSteps % vernState.vsdCount;
 
-    const pxPerCm = 62;
-    const originX = 115;
-    const beamY = 82;
+    vernierCtx.save();
+
+    // Apply zoom centered near the Vernier carriage
+    const basePxPerCm = 68;
+    const pxPerCm = basePxPerCm * vernState.zoom;
+    const originX = 110;
+    const beamY = 105;
     const beamH = 44;
-    const jawOpenPx = vernState.trueCm * pxPerCm;
+    const jawOpenPx = vernState.jawCm * pxPerCm;
 
-    // 1. Fixed Main Beam & Fixed Left Jaw
+    // 1. Fixed Main Beam, External Lower Jaw, and Internal Upper Jaw
     vernierCtx.fillStyle = '#1E293B';
     vernierCtx.strokeStyle = '#64748B';
     vernierCtx.lineWidth = 1.5;
 
-    // Fixed upper & lower jaws
+    // Fixed Upper Internal Jaw (nib points left, inner edge at originX)
     vernierCtx.beginPath();
-    vernierCtx.moveTo(originX - 28, beamY - 34);
-    vernierCtx.lineTo(originX, beamY - 22);
-    vernierCtx.lineTo(originX, beamY + beamH + 85);
-    vernierCtx.lineTo(originX - 24, beamY + beamH + 62);
-    vernierCtx.lineTo(originX - 28, beamY + beamH);
+    vernierCtx.moveTo(originX, beamY);
+    vernierCtx.lineTo(originX, beamY - 46);
+    vernierCtx.lineTo(originX - 18, beamY - 26);
+    vernierCtx.lineTo(originX - 24, beamY);
     vernierCtx.closePath();
     vernierCtx.fill();
     vernierCtx.stroke();
 
-    // Main horizontal ruler bar
-    vernierCtx.fillStyle = '#0F172A';
-    vernierCtx.fillRect(originX, beamY, w - originX - 20, beamH);
-    vernierCtx.strokeRect(originX, beamY, w - originX - 20, beamH);
+    // Fixed Lower External Jaw (inner face at originX)
+    vernierCtx.beginPath();
+    vernierCtx.moveTo(originX - 26, beamY + beamH);
+    vernierCtx.lineTo(originX, beamY + beamH);
+    vernierCtx.lineTo(originX, beamY + beamH + 92);
+    vernierCtx.lineTo(originX - 22, beamY + beamH + 66);
+    vernierCtx.closePath();
+    vernierCtx.fill();
+    vernierCtx.stroke();
 
-    // Main Scale graduations (0.1 cm ticks)
-    const maxCm = Math.floor((w - originX - 35) / pxPerCm);
+    // Main Horizontal Bar
+    const barRightX = Math.max(w - 25, originX + 7.2 * pxPerCm);
+    vernierCtx.fillStyle = '#0F172A';
+    vernierCtx.fillRect(originX, beamY, barRightX - originX, beamH);
+    vernierCtx.strokeRect(originX, beamY, barRightX - originX, beamH);
+
+    // Main Scale Graduations
+    const totalMsdTicks = Math.floor((barRightX - originX - 15) / (msdCm * pxPerCm));
     vernierCtx.fillStyle = '#E2E8F0';
     vernierCtx.font = "11px 'JetBrains Mono', monospace";
     vernierCtx.textAlign = "center";
 
-    for (let mm = 0; mm <= maxCm * 10; mm++) {
-        const tx = originX + (mm / 10) * pxPerCm;
-        const isCm = mm % 10 === 0;
-        const isHalf = mm % 5 === 0;
-        const tickLen = isCm ? 18 : (isHalf ? 13 : 8);
+    for (let i = 0; i <= totalMsdTicks; i++) {
+        const cmVal = i * msdCm;
+        const tx = originX + cmVal * pxPerCm;
+        const isCm = (i % vernState.msdPerCm === 0);
+        const isHalfCm = (vernState.msdPerCm === 10 && i % 5 === 0) || (vernState.msdPerCm === 20 && i % 10 === 0);
+        const tickLen = isCm ? 20 : (isHalfCm ? 14 : 9);
 
         vernierCtx.strokeStyle = isCm ? '#38BDF8' : '#94A3B8';
         vernierCtx.lineWidth = isCm ? 1.6 : 1;
@@ -488,118 +650,253 @@ function drawVernier() {
         vernierCtx.stroke();
 
         if (isCm) {
-            vernierCtx.fillText(`${mm / 10}`, tx, beamY + 18);
+            vernierCtx.fillText(`${Math.round(cmVal)}`, tx, beamY + 18);
         }
     }
 
-    // 2. Test Object between Lower Jaws
-    if (vernState.trueCm > 0.02) {
-        const objY = beamY + beamH + 18;
-        const objH = 52;
-        const grad = vernierCtx.createLinearGradient(originX, objY, originX + jawOpenPx, objY);
-        grad.addColorStop(0, '#0284C7');
-        grad.addColorStop(0.5, '#38BDF8');
-        grad.addColorStop(1, '#0369A1');
-        vernierCtx.fillStyle = grad;
-        vernierCtx.fillRect(originX, objY, jawOpenPx, objH);
-        vernierCtx.strokeStyle = '#BAE6FD';
-        vernierCtx.strokeRect(originX, objY, jawOpenPx, objH);
+    // 2. Depth Blade extending out the right end of the Main Bar
+    const depthBladeLenPx = jawOpenPx;
+    if (depthBladeLenPx > 1) {
+        vernierCtx.fillStyle = '#94A3B8';
+        vernierCtx.fillRect(barRightX, beamY + beamH / 2 - 4, depthBladeLenPx, 8);
+        vernierCtx.strokeStyle = '#CBD5E1';
+        vernierCtx.strokeRect(barRightX, beamY + beamH / 2 - 4, depthBladeLenPx, 8);
     }
 
-    // 3. Sliding Vernier Carriage (positioned by observedCm so scale aligns accurately)
+    // 3. Movable Vernier Carriage & Jaws
+    const jawX = originX + jawOpenPx;
     const vernStartX = originX + observedCm * pxPerCm;
-    const vernSpanPx = 0.9 * pxPerCm; // 10 Vernier divisions = 9 Main Scale divisions (0.9 cm)
+    const vernSpanCm = (vernState.vsdCount - 1) * msdCm;
+    const vernSpanPx = vernSpanCm * pxPerCm;
 
     vernierCtx.fillStyle = 'rgba(245, 158, 11, 0.16)';
     vernierCtx.strokeStyle = '#F59E0B';
     vernierCtx.lineWidth = 1.6;
 
-    // Sliding jaw attached to true jawOpenPx
-    const jawX = originX + jawOpenPx;
+    // Movable Upper Internal Jaw (inner edge at jawX)
     vernierCtx.beginPath();
-    vernierCtx.moveTo(jawX, beamY - 22);
-    vernierCtx.lineTo(jawX + 26, beamY - 34);
-    vernierCtx.lineTo(jawX + 26, beamY + beamH + 62);
-    vernierCtx.lineTo(jawX, beamY + beamH + 85);
+    vernierCtx.moveTo(jawX, beamY);
+    vernierCtx.lineTo(jawX, beamY - 46);
+    vernierCtx.lineTo(jawX + 18, beamY - 26);
+    vernierCtx.lineTo(jawX + 24, beamY);
     vernierCtx.closePath();
     vernierCtx.fill();
     vernierCtx.stroke();
 
-    // Vernier Scale Plate below Main Scale
+    // Movable Lower External Jaw (inner face at jawX)
+    vernierCtx.beginPath();
+    vernierCtx.moveTo(jawX, beamY + beamH);
+    vernierCtx.lineTo(jawX + 26, beamY + beamH);
+    vernierCtx.lineTo(jawX + 22, beamY + beamH + 66);
+    vernierCtx.lineTo(jawX, beamY + beamH + 92);
+    vernierCtx.closePath();
+    vernierCtx.fill();
+    vernierCtx.stroke();
+
+    // Vernier Scale Plate
     const vPlateY = beamY + beamH + 1;
-    const vPlateH = 34;
+    const vPlateH = 38;
     vernierCtx.fillStyle = '#1E293B';
     vernierCtx.fillRect(vernStartX - 6, vPlateY, vernSpanPx + 18, vPlateH);
     vernierCtx.strokeRect(vernStartX - 6, vPlateY, vernSpanPx + 18, vPlateH);
 
-    // 10 Vernier Ticks
-    for (let v = 0; v <= 10; v++) {
-        const vx = vernStartX + v * (vernSpanPx / 10);
-        const isCoinciding = (v === vsdCoincide) || (vsdCoincide === 0 && v === 10);
+    // Vernier Scale Ticks
+    const labelStep = vernState.vsdCount === 10 ? 5 : (vernState.vsdCount === 20 ? 5 : 10);
+    for (let v = 0; v <= vernState.vsdCount; v++) {
+        const vx = vernStartX + v * (vernSpanPx / vernState.vsdCount);
+        const isCoinciding = (v === vsdCoincide) || (vsdCoincide === 0 && v === vernState.vsdCount);
+        const isMajor = v % labelStep === 0;
+
         vernierCtx.strokeStyle = isCoinciding ? '#10B981' : '#FBBF24';
-        vernierCtx.lineWidth = isCoinciding ? 2.4 : 1.2;
+        vernierCtx.lineWidth = isCoinciding ? 2.4 : 1.1;
         vernierCtx.beginPath();
         vernierCtx.moveTo(vx, vPlateY);
-        vernierCtx.lineTo(vx, vPlateY + (v % 5 === 0 ? 16 : 11));
+        vernierCtx.lineTo(vx, vPlateY + (isMajor ? 18 : 11));
         vernierCtx.stroke();
 
-        if (v === 0 || v === 5 || v === 10) {
+        if (isMajor) {
             vernierCtx.fillStyle = '#FDE68A';
             vernierCtx.font = "9px 'JetBrains Mono', monospace";
-            vernierCtx.fillText(`${v}`, vx, vPlateY + 27);
+            vernierCtx.fillText(`${v}`, vx, vPlateY + 30);
         }
     }
 
-    // 4. Zoomed Loupe Box at Bottom Right showing exact alignment
-    const zoomX = w - 260, zoomY = h - 102, zoomW = 240, zoomH = 88;
-    vernierCtx.fillStyle = '#0B1120';
-    vernierCtx.strokeStyle = '#334155';
-    vernierCtx.lineWidth = 1.5;
-    vernierCtx.fillRect(zoomX, zoomY, zoomW, zoomH);
-    vernierCtx.strokeRect(zoomX, zoomY, zoomW, zoomH);
+    // 4. Problem Object Rendering (External Sphere/Block, Internal Hollow Ring, or Depth Beaker)
+    if (vernState.problem) {
+        const p = vernState.problem;
+        const objPx = p.sizeCm * pxPerCm;
 
-    vernierCtx.fillStyle = '#94A3B8';
-    vernierCtx.font = "10px 'JetBrains Mono', monospace";
-    vernierCtx.textAlign = "left";
-    vernierCtx.fillText(`Magnified Vernier Alignment (VSD = ${vsdCoincide})`, zoomX + 10, zoomY + 15);
+        if (p.snapped) {
+            if (p.type === 'external') {
+                p.x = originX + objPx / 2;
+                p.y = beamY + beamH + 62;
+            } else if (p.type === 'internal') {
+                p.x = originX + objPx / 2;
+                p.y = beamY - 26;
+            } else if (p.type === 'depth') {
+                p.x = barRightX + objPx / 2;
+                p.y = beamY + beamH / 2;
+            }
+        }
 
-    const zMidY = zoomY + 50;
-    vernierCtx.strokeStyle = '#475569';
-    vernierCtx.beginPath();
-    vernierCtx.moveTo(zoomX + 12, zMidY);
-    vernierCtx.lineTo(zoomX + zoomW - 12, zMidY);
-    vernierCtx.stroke();
-
-    // Draw zoomed Vernier divisions 0..10 and corresponding Main Scale ticks
-    const zStep = 19;
-    const zStart = zoomX + 24;
-    for (let v = 0; v <= 10; v++) {
-        const vx = zStart + v * zStep;
-        const isMatch = (v === vsdCoincide) || (vsdCoincide === 0 && v === 10);
-        // Vernier tick (bottom)
-        vernierCtx.strokeStyle = isMatch ? '#10B981' : '#F59E0B';
-        vernierCtx.lineWidth = isMatch ? 2.5 : 1.4;
-        vernierCtx.beginPath();
-        vernierCtx.moveTo(vx, zMidY + 2);
-        vernierCtx.lineTo(vx, zMidY + 18);
-        vernierCtx.stroke();
-
-        // Main scale tick (top, shifted proportionally by 0.1 * (v - vsdCoincide))
-        const mx = vx + (v - vsdCoincide) * (zStep * 0.11);
-        vernierCtx.strokeStyle = isMatch ? '#10B981' : '#38BDF8';
-        vernierCtx.beginPath();
-        vernierCtx.moveTo(mx, zMidY - 2);
-        vernierCtx.lineTo(mx, zMidY - 18);
-        vernierCtx.stroke();
-
-        vernierCtx.fillStyle = isMatch ? '#10B981' : '#94A3B8';
-        vernierCtx.font = "9px 'JetBrains Mono', monospace";
-        vernierCtx.textAlign = "center";
-        vernierCtx.fillText(`${v}`, vx, zMidY + 29);
+        if (p.type === 'external') {
+            // Solid Cylinder / Sphere between lower jaws
+            vernierCtx.fillStyle = 'rgba(6, 182, 212, 0.32)';
+            vernierCtx.strokeStyle = '#06B6D4';
+            vernierCtx.lineWidth = 2;
+            vernierCtx.fillRect(p.x - objPx / 2, p.y - 22, objPx, 44);
+            vernierCtx.strokeRect(p.x - objPx / 2, p.y - 22, objPx, 44);
+            vernierCtx.fillStyle = '#E0F2FE';
+            vernierCtx.font = "10px 'JetBrains Mono', monospace";
+            vernierCtx.fillText("Outer Ø", p.x, p.y + 4);
+        } else if (p.type === 'internal') {
+            // Hollow Ring measured by upper internal jaws
+            vernierCtx.strokeStyle = '#A855F7';
+            vernierCtx.lineWidth = 7;
+            vernierCtx.beginPath();
+            vernierCtx.ellipse(p.x, p.y, objPx / 2 + 3.5, 18, 0, 0, Math.PI * 2);
+            vernierCtx.stroke();
+            vernierCtx.fillStyle = '#F3E8FF';
+            vernierCtx.font = "10px 'JetBrains Mono', monospace";
+            vernierCtx.fillText("Inner Ø", p.x, p.y - 24);
+        } else if (p.type === 'depth') {
+            // Hollow Beaker measured by right depth blade
+            const bx = p.x - objPx / 2;
+            const by = p.y - 26;
+            vernierCtx.strokeStyle = '#10B981';
+            vernierCtx.lineWidth = 3;
+            vernierCtx.beginPath();
+            vernierCtx.moveTo(bx, by);
+            vernierCtx.lineTo(bx + objPx, by);
+            vernierCtx.lineTo(bx + objPx, by + 52);
+            vernierCtx.lineTo(bx, by + 52);
+            vernierCtx.stroke();
+            vernierCtx.fillStyle = '#D1FAE5';
+            vernierCtx.font = "10px 'JetBrains Mono', monospace";
+            vernierCtx.fillText("Depth", p.x, by - 6);
+        }
     }
+
+    vernierCtx.restore();
     vernierCtx.textAlign = "left";
 }
 
+// Pointer & Keyboard Interactions for Vernier Canvas
+function setupVernierEvents() {
+    if (!vernierCanvas) return;
+
+    const getPos = (e) => {
+        const rect = vernierCanvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        return { x: clientX - rect.left, y: clientY - rect.top };
+    };
+
+    vernierCanvas.addEventListener('mousedown', (e) => {
+        const { x, y } = getPos(e);
+        const pxPerCm = 68 * vernState.zoom;
+        const originX = 110;
+        const jawX = originX + vernState.jawCm * pxPerCm;
+
+        // Check if user grabbed the problem object first
+        if (vernState.problem) {
+            const p = vernState.problem;
+            const halfW = (p.sizeCm * pxPerCm) / 2 + 16;
+            if (Math.abs(x - p.x) <= halfW && Math.abs(y - p.y) <= 34) {
+                vernState.draggingObject = true;
+                p.snapped = false;
+                refreshVernierTelemetry();
+                return;
+            }
+        }
+
+        // Otherwise drag the movable Vernier carriage
+        if (Math.abs(x - jawX) < 120) {
+            vernState.draggingVernier = true;
+            vernState.dragStartX = x;
+            vernState.dragStartJawCm = vernState.jawCm;
+        }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+        if (!vernState.draggingVernier && !vernState.draggingObject) return;
+        const { x, y } = getPos(e);
+        const pxPerCm = 68 * vernState.zoom;
+        const lc = getVernierLC();
+
+        if (vernState.draggingObject && vernState.problem) {
+            const p = vernState.problem;
+            p.x = x;
+            p.y = y;
+
+            // Check snap zones (external lower jaws, internal upper jaws, right depth blade)
+            const originX = 110;
+            const beamY = 105;
+            const beamH = 44;
+            const barRightX = Math.max(vernierCanvas.width - 25, originX + 7.2 * pxPerCm);
+
+            if (p.type === 'external' && Math.hypot(x - (originX + 60), y - (beamY + beamH + 62)) < 55) {
+                p.snapped = true;
+                vernState.draggingObject = false;
+                if (vernState.jawCm < p.sizeCm) vernState.jawCm = p.sizeCm;
+            } else if (p.type === 'internal' && Math.hypot(x - (originX + 60), y - (beamY - 26)) < 50) {
+                p.snapped = true;
+                vernState.draggingObject = false;
+                if (vernState.jawCm < p.sizeCm) vernState.jawCm = p.sizeCm;
+            } else if (p.type === 'depth' && Math.hypot(x - (barRightX + 40), y - (beamY + beamH / 2)) < 55) {
+                p.snapped = true;
+                vernState.draggingObject = false;
+                if (vernState.jawCm < p.sizeCm) vernState.jawCm = p.sizeCm;
+            }
+
+            document.getElementById('slider-vern-val').value = vernState.jawCm.toFixed(3);
+            refreshVernierTelemetry();
+            drawVernier();
+            return;
+        }
+
+        if (vernState.draggingVernier) {
+            const deltaCm = (x - vernState.dragStartX) / pxPerCm;
+            let nextCm = Math.max(0, Math.min(6.5, vernState.dragStartJawCm + deltaCm));
+            nextCm = Math.round(nextCm / lc) * lc;
+
+            if (vernState.problem && vernState.problem.snapped && nextCm < vernState.problem.sizeCm) {
+                nextCm = vernState.problem.sizeCm;
+            }
+
+            vernState.jawCm = nextCm;
+            document.getElementById('slider-vern-val').value = nextCm.toFixed(3);
+            refreshVernierTelemetry();
+            drawVernier();
+        }
+    });
+
+    window.addEventListener('mouseup', () => {
+        vernState.draggingVernier = false;
+        vernState.draggingObject = false;
+    });
+
+    // Keyboard Arrow Keys to step by 1 LC when Vernier modal is open
+    window.addEventListener('keydown', (e) => {
+        const modal = document.getElementById('modal-vernier');
+        if (!modal || modal.classList.contains('hidden')) return;
+        if (document.activeElement?.tagName === 'INPUT') return;
+
+        const lc = getVernierLC();
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            const dir = e.key === 'ArrowRight' ? 1 : -1;
+            let nextCm = Math.max(0, Math.min(6.5, +(vernState.jawCm + dir * lc).toFixed(4)));
+            if (vernState.problem && vernState.problem.snapped && nextCm < vernState.problem.sizeCm) {
+                nextCm = vernState.problem.sizeCm;
+            }
+            vernState.jawCm = nextCm;
+            document.getElementById('slider-vern-val').value = nextCm.toFixed(3);
+            refreshVernierTelemetry();
+            drawVernier();
+        }
+    });
+}
 // ==========================================
 // 5. SCREW GAUGE (MICROMETER) ENGINE (LC = 0.01 mm)
 // ==========================================
@@ -778,6 +1075,9 @@ function drawScrew() {
 // ==========================================
 // UNIFIED ANIMATION LOOP & BOOTSTRAP
 // ==========================================
+// ==========================================
+// UNIFIED ANIMATION LOOP & BOOTSTRAP
+// ==========================================
 window.onload = function() {
     projCanvas = document.getElementById('projectileCanvas');
     projCtx = projCanvas?.getContext('2d');
@@ -797,7 +1097,11 @@ window.onload = function() {
     updateProjectileParams();
     updateInclineParams();
     updateCollisionParams();
-    updateVernierParams();
+    
+    // Initialize the upgraded Vernier Caliper controls & drag/arrow-key listeners
+    setupVernierEvents();
+    updateVernierConfig();
+    
     updateScrewParams();
 
     requestAnimationFrame(mechanicsLoop);
