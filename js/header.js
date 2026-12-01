@@ -20,7 +20,7 @@ const LOGO_PATH = 'logo.png'; // Change this once to update the logo everywhere
     const page = path.substring(path.lastIndexOf('/') + 1) || 'index.html';
 
     const navItems = [
-        { href: 'index.html', label: 'Dashboard', icon: 'fa-house', activeClass: 'text-physics-cyan bg-physics-cyan/10 border border-physics-cyan/30', badge: '15 Simulations', badgeColor: 'text-physics-cyan' },
+        { href: 'index.html', label: 'Dashboard', icon: 'fa-house', activeClass: 'text-physics-cyan bg-physics-cyan/10 border border-physics-cyan/30', badge: '17 Simulations', badgeColor: 'text-physics-cyan' },
         { href: 'mechanics.html', label: 'Mechanics', icon: 'fa-plane-launch', activeClass: 'text-physics-cyan bg-physics-cyan/10 border border-physics-cyan/30', badge: 'Mechanics Lab', badgeColor: 'text-physics-cyan' },
         { href: 'fluids.html', label: 'Fluids', icon: 'fa-droplet', activeClass: 'text-physics-purple bg-physics-purple/10 border border-physics-purple/30', badge: 'Fluids Lab', badgeColor: 'text-physics-purple' },
         { href: 'optics.html', label: 'Optics', icon: 'fa-glasses', activeClass: 'text-amber-400 bg-amber-500/10 border border-amber-500/30', badge: 'Optics Lab', badgeColor: 'text-amber-400' },
